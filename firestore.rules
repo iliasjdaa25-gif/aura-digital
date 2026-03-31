@@ -1,0 +1,101 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: products
+    // Document ID: auto-generated
+    // Fields:
+    //   - title: string (required, 1-100 chars)
+    //   - description: string (required, 1-5000 chars)
+    //   - price: number (required, >= 0)
+    //   - imageUrl: string (required, < 1000 chars)
+    //   - category: string (required, ['Accounts', 'Software', 'Subscriptions', 'Games'])
+    //   - available: bool (optional, default true)
+    //   - createdAt: string (required, ISO 8601)
+    //
+    // Collection: product_secrets
+    // Document ID: matches product ID
+    // Fields:
+    //   - accountData: string (required, private data)
+    //
+    // Collection: orders
+    // Document ID: auto-generated
+    // Fields:
+    //   - productId: string (required)
+    //   - productTitle: string (required)
+    //   - userEmail: string (required, email format)
+    //   - amount: number (required, >= 0)
+    //   - status: string (required, ['pending', 'completed', 'failed'])
+    //   - paymentMethod: string (required)
+    //   - paypalOrderId: string (optional)
+    //   - accountData: string (optional)
+    //   - createdAt: string (required, ISO 8601)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && 
+        ((request.auth.token.email == "jdaailias@gmail.com" || request.auth.token.email == "admin@aura.digital") && request.auth.token.email_verified == true);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidProduct(data) {
+      let allowedCategories = ['Accounts', 'Software', 'Subscriptions', 'Games'];
+      return data.keys().hasAll(['title', 'description', 'price', 'imageUrl', 'category', 'createdAt']) &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 100 &&
+             data.description is string && data.description.size() > 0 && data.description.size() <= 5000 &&
+             data.price is number && data.price >= 0 &&
+             data.imageUrl is string && data.imageUrl.size() < 1000 &&
+             data.category is string && data.category in allowedCategories &&
+             (!('available' in data) || data.available is bool) &&
+             data.createdAt is string &&
+             !('accountData' in data); // accountData MUST NOT be in public products
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['productId', 'productTitle', 'userEmail', 'amount', 'status', 'paymentMethod', 'createdAt']) &&
+             data.productId is string &&
+             data.productTitle is string &&
+             isValidEmail(data.userEmail) &&
+             data.amount is number && data.amount >= 0 &&
+             data.status in ['pending', 'completed', 'failed'] &&
+             data.paymentMethod is string &&
+             (!('accountData' in data) || data.accountData is string) &&
+             data.createdAt is string;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /products/{productId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidProduct(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /product_secrets/{productId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow read: if isAdmin();
+      allow create: if isValidOrder(request.resource.data);
+      allow update, delete: if isAdmin();
+    }
+  }
+}
